@@ -28,7 +28,6 @@ function formatValue(value, units) {
   if (value === undefined || value === null || value === "") return "--";
   const num = Number(value);
 
-  // Format bytes cleanly into GB / MB / KB
   if (units === "B" && !Number.isNaN(num)) {
     if (num >= 1024 ** 3) return `${(num / 1024 ** 3).toFixed(2)} GB`;
     if (num >= 1024 ** 2) return `${(num / 1024 ** 2).toFixed(2)} MB`;
@@ -36,18 +35,30 @@ function formatValue(value, units) {
     return `${num} B`;
   }
 
-  // Round long decimals for percentages or floats
+  if (units === "s" && !Number.isNaN(num) && num >= 60) {
+    const mins = Math.floor(num / 60);
+    const hrs = Math.floor(mins / 60);
+    if (hrs >= 24) return `${Math.floor(hrs / 24)}d ${hrs % 24}h`;
+    if (hrs > 0) return `${hrs}h ${mins % 60}m`;
+    return `${mins}m ${Math.floor(num % 60)}s`;
+  }
+
   if (!Number.isNaN(num) && String(value).includes(".")) {
     return `${num.toFixed(2)}${units ? ` ${units}` : ""}`;
   }
 
-  return `${value}${units ? ` ${units}` : ""}`;
+  // Shorten very long raw JSON/checksum strings for cards
+  const str = String(value);
+  if (str.length > 40) return `${str.slice(0, 37)}...`;
+
+  return `${str}${units ? ` ${units}` : ""}`;
 }
 
 export default function App() {
   const [host, setHost] = useState(null);
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
+  const [activeCategory, setActiveCategory] = useState("all");
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -62,9 +73,10 @@ export default function App() {
         zabbixCall("item.get", {
           hostids: ["10084"],
           monitored: true,
-          output: ["itemid", "name", "lastvalue", "units", "lastclock"],
+          output: ["itemid", "name", "lastvalue", "units", "lastclock", "state"],
+          selectTags: "extend",
           sortfield: "name",
-          limit: 20, // Change to 50 or remove to pull all 123+ normal items
+          // No limit here -> fetches ALL monitored items (~123-135)
         }),
       ]);
 
@@ -84,25 +96,49 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  const filteredItems = items.filter((item) =>
-    item.name.toLowerCase().includes(search.toLowerCase())
-  );
+  // Build unique category tabs from Zabbix `component` tags
+  const categories = [
+    "all",
+    ...new Set(
+      items
+        .map((i) => i.tags?.find((t) => t.tag === "component")?.value)
+        .filter(Boolean)
+    ),
+  ].sort();
+
+  const filteredItems = items.filter((item) => {
+    const matchesSearch = item.name
+      .toLowerCase()
+      .includes(search.toLowerCase());
+    const componentTag = item.tags?.find((t) => t.tag === "component")?.value;
+    const matchesCategory =
+      activeCategory === "all" || componentTag === activeCategory;
+    return matchesSearch && matchesCategory;
+  });
 
   const isEnabled = host?.status === "0";
+  const supportedCount = items.filter((i) => i.state === "0").length;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 sm:p-10">
-      <div className="max-w-5xl mx-auto">
-        <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="max-w-7xl mx-auto">
+        <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              Alok-Local-Zabbix Monitor
+              Alok-Local-Zabbix Full System Monitor
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              {host ? `${host.name} (${host.interfaces?.[0]?.ip}:${host.interfaces?.[0]?.port})` : "Connecting..."}
+              {host
+                ? `${host.name} (${host.interfaces?.[0]?.ip}:${host.interfaces?.[0]?.port})`
+                : "Connecting..."}
               {" • "}
               <span className={isEnabled ? "text-emerald-400" : "text-red-400"}>
                 {isEnabled ? "Monitored" : "Disabled"}
+              </span>
+              {" • "}
+              <span>
+                Showing {filteredItems.length} of {items.length} metrics (
+                {supportedCount} normal)
               </span>
             </p>
           </div>
@@ -110,7 +146,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <input
               type="text"
-              placeholder="Filter metrics..."
+              placeholder="Search any metric..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
@@ -124,6 +160,23 @@ export default function App() {
           </div>
         </header>
 
+        {/* Category Filter Tabs */}
+        <div className="mb-6 flex flex-wrap gap-2">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setActiveCategory(cat)}
+              className={`rounded-full px-3.5 py-1 text-xs font-medium capitalize transition cursor-pointer ${
+                activeCategory === cat
+                  ? "bg-indigo-600 text-white"
+                  : "bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200"
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
         {error && (
           <div className="mb-6 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-300">
             <strong>Error:</strong> {error}
@@ -131,7 +184,7 @@ export default function App() {
         )}
 
         {loading ? (
-          <p className="text-slate-400">Loading Zabbix metrics...</p>
+          <p className="text-slate-400">Loading all Zabbix metrics...</p>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {filteredItems.map((item) => {
@@ -139,17 +192,28 @@ export default function App() {
                 item.lastclock && item.lastclock !== "0"
                   ? new Date(Number(item.lastclock) * 1000).toLocaleTimeString()
                   : "--";
+              const isUnsupported = item.state === "1";
 
               return (
                 <div
                   key={item.itemid}
-                  className="rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-sm flex flex-col justify-between"
+                  className={`rounded-xl border p-4 shadow-sm flex flex-col justify-between ${
+                    isUnsupported
+                      ? "border-amber-500/30 bg-slate-900/60"
+                      : "border-slate-800 bg-slate-900"
+                  }`}
                 >
                   <div className="text-xs font-medium text-slate-400 line-clamp-2">
                     {item.name}
                   </div>
-                  <div className="mt-3 text-xl font-bold text-indigo-400 truncate">
-                    {formatValue(item.lastvalue, item.units)}
+                  <div
+                    className={`mt-3 text-lg font-bold truncate ${
+                      isUnsupported ? "text-amber-400" : "text-indigo-400"
+                    }`}
+                  >
+                    {isUnsupported
+                      ? "Not supported"
+                      : formatValue(item.lastvalue, item.units)}
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
                     <span>ID: {item.itemid}</span>
