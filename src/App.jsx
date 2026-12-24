@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 
-const ZABBIX_TOKEN =
-  "350ec37262632586852c02d16b698900aee837886f08361e8eaeba9e68c81a3c";
+const ADMIN_TOKEN = import.meta.env.VITE_ZABBIX_ADMIN_TOKEN;
+const GUEST_TOKEN = import.meta.env.VITE_ZABBIX_GUEST_TOKEN;
 
-async function zabbixCall(method, params) {
+async function zabbixCall(method, params, token) {
   const res = await fetch("/api_jsonrpc.php", {
     method: "POST",
     headers: {
       "Content-Type": "application/json-rpc",
-      Authorization: `Bearer ${ZABBIX_TOKEN}`,
+      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
       jsonrpc: "2.0",
@@ -47,7 +47,6 @@ function formatValue(value, units) {
     return `${num.toFixed(2)}${units ? ` ${units}` : ""}`;
   }
 
-  // Shorten very long raw JSON/checksum strings for cards
   const str = String(value);
   if (str.length > 40) return `${str.slice(0, 37)}...`;
 
@@ -55,29 +54,56 @@ function formatValue(value, units) {
 }
 
 export default function App() {
+  const [view, setView] = useState("home"); // "home" | "admin" | "guest"
   const [host, setHost] = useState(null);
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
   const [error, setError] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
-  const fetchData = async () => {
+  const activeToken = view === "guest" ? GUEST_TOKEN : ADMIN_TOKEN;
+
+  const fetchData = async (mode = view) => {
+    const token = mode === "guest" ? GUEST_TOKEN : ADMIN_TOKEN;
+    if (!token) {
+      setError(
+        `Missing ${mode === "guest" ? "VITE_ZABBIX_GUEST_TOKEN" : "VITE_ZABBIX_ADMIN_TOKEN"} in .env`
+      );
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
     try {
       const [hosts, itemList] = await Promise.all([
-        zabbixCall("host.get", {
-          hostids: ["10084"],
-          output: ["hostid", "host", "name", "status"],
-          selectInterfaces: ["ip", "port"],
-        }),
-        zabbixCall("item.get", {
-          hostids: ["10084"],
-          monitored: true,
-          output: ["itemid", "name", "lastvalue", "units", "lastclock", "state"],
-          selectTags: "extend",
-          sortfield: "name",
-          // No limit here -> fetches ALL monitored items (~123-135)
-        }),
+        zabbixCall(
+          "host.get",
+          {
+            hostids: ["10084"],
+            output: ["hostid", "host", "name", "status"],
+            selectInterfaces: ["ip", "port"],
+          },
+          token
+        ),
+        zabbixCall(
+          "item.get",
+          {
+            hostids: ["10084"],
+            monitored: true,
+            output: [
+              "itemid",
+              "name",
+              "lastvalue",
+              "units",
+              "lastclock",
+              "state",
+            ],
+            selectTags: "extend",
+            sortfield: "name",
+          },
+          token
+        ),
       ]);
 
       setHost(hosts[0] || null);
@@ -91,12 +117,166 @@ export default function App() {
   };
 
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 10_000);
+    if (view === "home") return;
+    fetchData(view);
+    const interval = setInterval(() => fetchData(view), 10_000);
     return () => clearInterval(interval);
-  }, []);
+  }, [view]);
 
-  // Build unique category tabs from Zabbix `component` tags
+  const isEnabled = host?.status === "0";
+  const supportedCount = items.filter((i) => i.state === "0").length;
+
+  // ── 1. MAIN LANDING PAGE ──────────────────────────────────────────────────
+  if (view === "home") {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-3xl w-full">
+          <div className="text-center mb-10">
+            <h1 className="text-3xl font-bold tracking-tight text-white">
+              Alok-Local-Zabbix Portal
+            </h1>
+            <p className="text-sm text-slate-400 mt-2">
+              Choose a monitoring view to inspect live Zabbix 7.0 LTS data
+            </p>
+          </div>
+
+          <div className="grid gap-6 sm:grid-cols-2">
+            {/* Admin Monitor Card */}
+            <button
+              onClick={() => setView("admin")}
+              className="group text-left rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-sm transition hover:border-indigo-500 hover:bg-slate-900/80 cursor-pointer"
+            >
+              <div className="inline-flex items-center justify-center rounded-lg bg-indigo-500/15 px-3 py-1 text-xs font-semibold text-indigo-400 mb-4">
+                Admin Token
+              </div>
+              <h2 className="text-2xl font-bold text-white group-hover:text-indigo-400 transition">
+                Admin Monitor
+              </h2>
+              <p className="mt-2 text-sm text-slate-400">
+                View all system metrics, category tags, internal item IDs, host
+                IP/port, and unsupported items.
+              </p>
+              <div className="mt-6 text-sm font-medium text-indigo-400">
+                Open Admin Dashboard →
+              </div>
+            </button>
+
+            {/* Guest Monitor Card */}
+            <button
+              onClick={() => setView("guest")}
+              className="group text-left rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-sm transition hover:border-emerald-500 hover:bg-slate-900/80 cursor-pointer"
+            >
+              <div className="inline-flex items-center justify-center rounded-lg bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-400 mb-4">
+                Guest Token
+              </div>
+              <h2 className="text-2xl font-bold text-white group-hover:text-emerald-400 transition">
+                Guest Monitor
+              </h2>
+              <p className="mt-2 text-sm text-slate-400">
+                View a clean, read-only summary of system health, memory, CPU,
+                and uptime without internal details.
+              </p>
+              <div className="mt-6 text-sm font-medium text-emerald-400">
+                Open Guest Dashboard →
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 2. GUEST MONITOR VIEW ─────────────────────────────────────────────────
+  if (view === "guest") {
+    const guestKeywords = [
+      "Available memory",
+      "Memory utilization",
+      "CPU utilization",
+      "System uptime",
+      "Load average (1m avg)",
+      "Total memory",
+      "Zabbix agent ping",
+      "Host name",
+    ];
+
+    const guestItems = items.filter(
+      (item) =>
+        item.state === "0" &&
+        guestKeywords.some((kw) =>
+          item.name.toLowerCase().includes(kw.toLowerCase())
+        )
+    );
+
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 p-6 sm:p-10">
+        <div className="max-w-5xl mx-auto">
+          <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <button
+                onClick={() => setView("home")}
+                className="text-xs font-medium text-slate-400 hover:text-white mb-2 cursor-pointer"
+              >
+                ← Back to Main Page
+              </button>
+              <h1 className="text-2xl font-bold tracking-tight text-white">
+                Guest Monitor
+              </h1>
+              <p className="text-sm text-slate-400 mt-1">
+                Public system health summary •{" "}
+                <span className={isEnabled ? "text-emerald-400" : "text-red-400"}>
+                  {isEnabled ? "System Online" : "Offline"}
+                </span>
+              </p>
+            </div>
+            <button
+              onClick={() => fetchData("guest")}
+              className="px-4 py-2 text-sm font-medium bg-emerald-600 hover:bg-emerald-500 rounded-lg transition cursor-pointer"
+            >
+              Refresh
+            </button>
+          </header>
+
+          {error && (
+            <div className="mb-6 rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-300">
+              <strong>Error:</strong> {error}
+            </div>
+          )}
+
+          {loading ? (
+            <p className="text-slate-400">Loading summary metrics...</p>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {guestItems.map((item) => {
+                const updatedAt =
+                  item.lastclock && item.lastclock !== "0"
+                    ? new Date(Number(item.lastclock) * 1000).toLocaleTimeString()
+                    : "--";
+
+                return (
+                  <div
+                    key={item.itemid}
+                    className="rounded-xl border border-slate-800 bg-slate-900 p-5 shadow-sm flex flex-col justify-between"
+                  >
+                    <div className="text-sm font-medium text-slate-400">
+                      {item.name}
+                    </div>
+                    <div className="mt-3 text-2xl font-bold text-emerald-400 truncate">
+                      {formatValue(item.lastvalue, item.units)}
+                    </div>
+                    <div className="mt-2 text-xs text-slate-500">
+                      Updated: {updatedAt}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── 3. ADMIN MONITOR VIEW ─────────────────────────────────────────────────
   const categories = [
     "all",
     ...new Set(
@@ -116,16 +296,19 @@ export default function App() {
     return matchesSearch && matchesCategory;
   });
 
-  const isEnabled = host?.status === "0";
-  const supportedCount = items.filter((i) => i.state === "0").length;
-
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 sm:p-10">
       <div className="max-w-7xl mx-auto">
         <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
+            <button
+              onClick={() => setView("home")}
+              className="text-xs font-medium text-slate-400 hover:text-white mb-2 cursor-pointer"
+            >
+              ← Back to Main Page
+            </button>
             <h1 className="text-2xl font-bold tracking-tight text-white">
-              Alok-Local-Zabbix Full System Monitor
+              Admin Monitor
             </h1>
             <p className="text-sm text-slate-400 mt-1">
               {host
@@ -152,7 +335,7 @@ export default function App() {
               className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
             />
             <button
-              onClick={fetchData}
+              onClick={() => fetchData("admin")}
               className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 rounded-lg transition cursor-pointer"
             >
               Refresh
