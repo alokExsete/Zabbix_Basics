@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 
-const ZABBIX_TOKEN =
-  "350ec37262632586852c02d16b698900aee837886f08361e8eaeba9e68c81a3c";
+const ZABBIX_TOKEN = import.meta.env.VITE_ZABBIX_ADMIN_TOKEN;
 
 async function zabbixCall(method, params) {
   const res = await fetch("/api_jsonrpc.php", {
