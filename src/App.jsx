@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
-const ZABBIX_TOKEN = "350ec37262632586852c02d16b698900aee837886f08361e8eaeba9e68c81a3c";
+const ZABBIX_TOKEN =
+  "350ec37262632586852c02d16b698900aee837886f08361e8eaeba9e68c81a3c";
 
 async function zabbixCall(method, params) {
   const res = await fetch("/api_jsonrpc.php", {
@@ -23,28 +24,52 @@ async function zabbixCall(method, params) {
   return data.result;
 }
 
+function formatValue(value, units) {
+  if (value === undefined || value === null || value === "") return "--";
+  const num = Number(value);
+
+  // Format bytes cleanly into GB / MB / KB
+  if (units === "B" && !Number.isNaN(num)) {
+    if (num >= 1024 ** 3) return `${(num / 1024 ** 3).toFixed(2)} GB`;
+    if (num >= 1024 ** 2) return `${(num / 1024 ** 2).toFixed(2)} MB`;
+    if (num >= 1024) return `${(num / 1024).toFixed(1)} KB`;
+    return `${num} B`;
+  }
+
+  // Round long decimals for percentages or floats
+  if (!Number.isNaN(num) && String(value).includes(".")) {
+    return `${num.toFixed(2)}${units ? ` ${units}` : ""}`;
+  }
+
+  return `${value}${units ? ` ${units}` : ""}`;
+}
+
 export default function App() {
   const [host, setHost] = useState(null);
-  const [memoryItem, setMemoryItem] = useState(null);
+  const [items, setItems] = useState([]);
+  const [search, setSearch] = useState("");
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const fetchData = async () => {
     try {
-      const [hosts, items] = await Promise.all([
+      const [hosts, itemList] = await Promise.all([
         zabbixCall("host.get", {
           hostids: ["10084"],
           output: ["hostid", "host", "name", "status"],
           selectInterfaces: ["ip", "port"],
         }),
         zabbixCall("item.get", {
-          itemids: ["42243"],
+          hostids: ["10084"],
+          monitored: true,
           output: ["itemid", "name", "lastvalue", "units", "lastclock"],
+          sortfield: "name",
+          limit: 20, // Change to 50 or remove to pull all 123+ normal items
         }),
       ]);
 
       setHost(hosts[0] || null);
-      setMemoryItem(items[0] || null);
+      setItems(itemList || []);
       setError(null);
     } catch (err) {
       setError(err.message || "Failed to connect to Zabbix");
@@ -59,34 +84,44 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  const gbValue = memoryItem
-    ? (Number(memoryItem.lastvalue) / 1024 ** 3).toFixed(2)
-    : "--";
-
-  const updatedAt = memoryItem
-    ? new Date(Number(memoryItem.lastclock) * 1000).toLocaleTimeString()
-    : "--"; 
+  const filteredItems = items.filter((item) =>
+    item.name.toLowerCase().includes(search.toLowerCase())
+  );
 
   const isEnabled = host?.status === "0";
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-6 sm:p-10">
-      <div className="max-w-3xl mx-auto">
-        <header className="mb-8 flex items-center justify-between">
+      <div className="max-w-5xl mx-auto">
+        <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">
+            <h1 className="text-2xl font-bold tracking-tight text-white">
               Alok-Local-Zabbix Monitor
             </h1>
             <p className="text-sm text-slate-400 mt-1">
-              Live metrics from Zabbix 7.0 LTS via JSON-RPC API
+              {host ? `${host.name} (${host.interfaces?.[0]?.ip}:${host.interfaces?.[0]?.port})` : "Connecting..."}
+              {" • "}
+              <span className={isEnabled ? "text-emerald-400" : "text-red-400"}>
+                {isEnabled ? "Monitored" : "Disabled"}
+              </span>
             </p>
           </div>
-          <button
-            onClick={fetchData}
-            className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 rounded-lg transition cursor-pointer"
-          >
-            Refresh
-          </button>
+
+          <div className="flex items-center gap-3">
+            <input
+              type="text"
+              placeholder="Filter metrics..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            />
+            <button
+              onClick={fetchData}
+              className="px-4 py-2 text-sm font-medium bg-indigo-600 hover:bg-indigo-500 rounded-lg transition cursor-pointer"
+            >
+              Refresh
+            </button>
+          </div>
         </header>
 
         {error && (
@@ -96,52 +131,33 @@ export default function App() {
         )}
 
         {loading ? (
-          <p className="text-slate-400">Loading Zabbix data...</p>
+          <p className="text-slate-400">Loading Zabbix metrics...</p>
         ) : (
-          <div className="grid gap-6 sm:grid-cols-2">
-            {/* Host Card */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-sm">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-medium text-slate-400">Host</span>
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                    isEnabled
-                      ? "bg-emerald-500/15 text-emerald-400"
-                      : "bg-red-500/15 text-red-400"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      isEnabled ? "bg-emerald-400" : "bg-red-400"
-                    }`}
-                  />
-                  {isEnabled ? "Monitored" : "Disabled"}
-                </span>
-              </div>
-              <p className="mt-3 text-xl font-semibold">
-                {host?.name ?? "Zabbix server"}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Interface:{" "}
-                {host?.interfaces?.[0]
-                  ? `${host.interfaces[0].ip}:${host.interfaces[0].port}`
-                  : "--"}
-              </p>
-            </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {filteredItems.map((item) => {
+              const updatedAt =
+                item.lastclock && item.lastclock !== "0"
+                  ? new Date(Number(item.lastclock) * 1000).toLocaleTimeString()
+                  : "--";
 
-            {/* Available Memory Card */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900 p-6 shadow-sm">
-              <span className="text-sm font-medium text-slate-400">
-                {memoryItem?.name ?? "Available memory"}
-              </span>
-              <p className="mt-3 text-3xl font-bold text-indigo-400">
-                {gbValue}{" "}
-                <span className="text-lg font-medium text-slate-400">GB</span>
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Last check: {updatedAt}
-              </p>
-            </div>
+              return (
+                <div
+                  key={item.itemid}
+                  className="rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-sm flex flex-col justify-between"
+                >
+                  <div className="text-xs font-medium text-slate-400 line-clamp-2">
+                    {item.name}
+                  </div>
+                  <div className="mt-3 text-xl font-bold text-indigo-400 truncate">
+                    {formatValue(item.lastvalue, item.units)}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>ID: {item.itemid}</span>
+                    <span>{updatedAt}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
