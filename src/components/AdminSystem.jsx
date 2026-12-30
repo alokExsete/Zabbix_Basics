@@ -72,7 +72,14 @@ export default function AdminSystem() {
         zabbixCall("item.get", {
           hostids: ["10084"],
           monitored: true,
-          output: ["itemid", "name", "lastvalue", "units", "lastclock", "state"],
+          output: [
+            "itemid",
+            "name",
+            "lastvalue",
+            "units",
+            "lastclock",
+            "state",
+          ],
           selectTags: "extend",
           sortfield: "name",
           // No limit here -> fetches ALL monitored items (~123-135)
@@ -98,12 +105,14 @@ export default function AdminSystem() {
   // Build unique category tabs from Zabbix `component` tags
   const categories = [
     "all",
-    ...new Set(
-      items
-        .map((i) => i.tags?.find((t) => t.tag === "component")?.value)
-        .filter(Boolean)
-    ),
-  ].sort();
+    ...[
+      ...new Set(
+        items
+          .map((i) => i.tags?.find((t) => t.tag === "component")?.value?.trim())
+          .filter(Boolean),
+      ),
+    ].sort(),
+  ];
 
   const filteredItems = items.filter((item) => {
     const matchesSearch = item.name

@@ -389,6 +389,15 @@ export default function App() {
                   <div className="text-xs font-medium text-slate-400 line-clamp-2">
                     {item.name}
                   </div>
+                  <div className="text-xs font-medium text-slate-50 line-clamp-2">
+                    {item.tags?.map((t) => (
+                      <span
+                        key={t.tag}
+                        className="inline-block mr-1 mb-1 rounded-2xl px-2 py-0.5 text-sm font-black text=amber-400">
+                        [{t.tag}:{t.value}]
+                      </span>
+                    ))}
+                  </div>
                   <div
                     className={`mt-3 text-lg font-bold truncate ${
                       isUnsupported ? "text-amber-400" : "text-indigo-400"
