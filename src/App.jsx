@@ -14,7 +14,7 @@ async function zabbixCall(method, params, token) {
       jsonrpc: "2.0",
       method,
       params,
-      id: 1,
+      id: Date.now(),
     }),
   });
 
@@ -53,6 +53,147 @@ function formatValue(value, units) {
   return `${str}${units ? ` ${units}` : ""}`;
 }
 
+const SEVERITY_MAP = {
+  0: { label: "Not classified", className: "bg-slate-800 text-slate-300 border-slate-700" },
+  1: { label: "Information", className: "bg-sky-500/15 text-sky-300 border-sky-500/30" },
+  2: { label: "Warning", className: "bg-amber-500/15 text-amber-300 border-amber-500/30" },
+  3: { label: "Average", className: "bg-orange-500/15 text-orange-300 border-orange-500/30" },
+  4: { label: "High", className: "bg-red-500/15 text-red-300 border-red-500/30" },
+  5: { label: "Disaster", className: "bg-rose-500/20 text-rose-200 border-rose-500/40" },
+};
+
+function ProblemsBanner({ hostid = "10084", token }) {
+  const [problems, setProblems] = useState([]);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadProblems() {
+      try {
+        const res = await zabbixCall(
+          "problem.get",
+          {
+            hostids: [hostid],
+            recent: false,
+            output: ["eventid", "name", "severity", "clock", "acknowledged"],
+            sortfield: ["eventid"],
+            sortorder: "DESC",
+          },
+          token
+        );
+        if (active) {
+          setProblems(res || []);
+          setError(null);
+        }
+      } catch (err) {
+        if (active) setError(err.message);
+      }
+    }
+
+    loadProblems();
+    const timer = setInterval(loadProblems, 15_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [hostid, token]);
+
+  if (error) {
+    return (
+      <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-300">
+        Problems widget unavailable: {error}
+      </div>
+    );
+  }
+
+  if (problems.length === 0) {
+    return (
+      <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+        <span className="h-2 w-2 rounded-full bg-emerald-400" />
+        No active problems on host <span className="font-semibold">{hostid}</span>.
+      </div>
+    );
+  }
+
+  return (
+    <div className="mb-4 rounded-xl border border-red-500/30 bg-slate-900 p-4">
+      <h2 className="text-sm font-semibold text-white mb-3">
+        Active Problems ({problems.length})
+      </h2>
+      <div className="space-y-2">
+        {problems.map((p) => {
+          const sev = SEVERITY_MAP[p.severity] || SEVERITY_MAP[0];
+          const time = new Date(Number(p.clock) * 1000).toLocaleString();
+          return (
+            <div
+              key={p.eventid}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${sev.className}`}>
+                  {sev.label}
+                </span>
+                <span className="font-medium text-slate-200">{p.name}</span>
+              </div>
+              <span className="text-xs text-slate-400">{time}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function HostTemplates({ hostid = "10084", token }) {
+  const [templates, setTemplates] = useState([]);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    zabbixCall(
+      "host.get",
+      {
+        hostids: [hostid],
+        output: ["hostid", "name"],
+        selectParentTemplates: ["templateid", "name"],
+      },
+      token
+    )
+      .then((res) => {
+        setTemplates(res?.[0]?.parentTemplates || []);
+        setError(null);
+      })
+      .catch((err) => setError(err.message));
+  }, [hostid, token]);
+
+  if (error) return null;
+
+  return (
+    <div className="mb-6 rounded-xl border border-slate-800 bg-slate-900 p-4">
+      <div className="flex items-center justify-between mb-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+          Linked Templates on Host {hostid}
+        </h2>
+        <span className="text-xs text-slate-500">{templates.length} active</span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {templates.length === 0 ? (
+          <span className="text-xs text-slate-500">No templates linked.</span>
+        ) : (
+          templates.map((tpl) => (
+            <span
+              key={tpl.templateid}
+              className="rounded-md border border-indigo-500/30 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-300"
+            >
+              {tpl.name}
+            </span>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [view, setView] = useState("home"); // "home" | "admin" | "guest"
   const [host, setHost] = useState(null);
@@ -62,13 +203,24 @@ export default function App() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  const activeToken = view === "guest" ? GUEST_TOKEN : ADMIN_TOKEN;
+  const switchView = (nextView) => {
+    setItems([]);
+    setHost(null);
+    setError(null);
+    setSearch("");
+    setActiveCategory("all");
+    setView(nextView);
+  };
 
   const fetchData = async (mode = view) => {
     const token = mode === "guest" ? GUEST_TOKEN : ADMIN_TOKEN;
     if (!token) {
       setError(
-        `Missing ${mode === "guest" ? "VITE_ZABBIX_GUEST_TOKEN" : "VITE_ZABBIX_ADMIN_TOKEN"} in .env`
+        `Missing ${
+          mode === "guest"
+            ? "VITE_ZABBIX_GUEST_TOKEN"
+            : "VITE_ZABBIX_ADMIN_TOKEN"
+        } in .env`
       );
       setLoading(false);
       return;
@@ -76,8 +228,22 @@ export default function App() {
 
     setLoading(true);
     try {
-      const [hosts, itemList] = await Promise.all([
-        zabbixCall(
+      const itemList = await zabbixCall(
+        "item.get",
+        {
+          hostids: ["10084"],
+          monitored: true,
+          output: ["itemid", "name", "lastvalue", "units", "lastclock", "state"],
+          selectTags: "extend",
+          sortfield: "name",
+        },
+        token
+      );
+      setItems(itemList || []);
+
+      // Only call host.get in Admin mode so Guest doesn't hit permission errors
+      if (mode === "admin") {
+        const hosts = await zabbixCall(
           "host.get",
           {
             hostids: ["10084"],
@@ -85,29 +251,10 @@ export default function App() {
             selectInterfaces: ["ip", "port"],
           },
           token
-        ),
-        zabbixCall(
-          "item.get",
-          {
-            hostids: ["10084"],
-            monitored: true,
-            output: [
-              "itemid",
-              "name",
-              "lastvalue",
-              "units",
-              "lastclock",
-              "state",
-            ],
-            selectTags: "extend",
-            sortfield: "name",
-          },
-          token
-        ),
-      ]);
+        );
+        setHost(hosts[0] || null);
+      }
 
-      setHost(hosts[0] || null);
-      setItems(itemList || []);
       setError(null);
     } catch (err) {
       setError(err.message || "Failed to connect to Zabbix");
@@ -124,6 +271,7 @@ export default function App() {
   }, [view]);
 
   const isEnabled = host?.status === "0";
+  const isGuestOnline = items.length > 0 && !error;
   const supportedCount = items.filter((i) => i.state === "0").length;
 
   // ── 1. MAIN LANDING PAGE ──────────────────────────────────────────────────
@@ -143,7 +291,7 @@ export default function App() {
           <div className="grid gap-6 sm:grid-cols-2">
             {/* Admin Monitor Card */}
             <button
-              onClick={() => setView("admin")}
+              onClick={() => switchView("admin")}
               className="group text-left rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-sm transition hover:border-indigo-500 hover:bg-slate-900/80 cursor-pointer"
             >
               <div className="inline-flex items-center justify-center rounded-lg bg-indigo-500/15 px-3 py-1 text-xs font-semibold text-indigo-400 mb-4">
@@ -154,7 +302,7 @@ export default function App() {
               </h2>
               <p className="mt-2 text-sm text-slate-400">
                 View all system metrics, category tags, internal item IDs, host
-                IP/port, and unsupported items.
+                IP/port, active problems, and linked templates.
               </p>
               <div className="mt-6 text-sm font-medium text-indigo-400">
                 Open Admin Dashboard →
@@ -163,7 +311,7 @@ export default function App() {
 
             {/* Guest Monitor Card */}
             <button
-              onClick={() => setView("guest")}
+              onClick={() => switchView("guest")}
               className="group text-left rounded-2xl border border-slate-800 bg-slate-900 p-8 shadow-sm transition hover:border-emerald-500 hover:bg-slate-900/80 cursor-pointer"
             >
               <div className="inline-flex items-center justify-center rounded-lg bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-400 mb-4">
@@ -213,7 +361,7 @@ export default function App() {
           <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <button
-                onClick={() => setView("home")}
+                onClick={() => switchView("home")}
                 className="text-xs font-medium text-slate-400 hover:text-white mb-2 cursor-pointer"
               >
                 ← Back to Main Page
@@ -223,8 +371,14 @@ export default function App() {
               </h1>
               <p className="text-sm text-slate-400 mt-1">
                 Public system health summary •{" "}
-                <span className={isEnabled ? "text-emerald-400" : "text-red-400"}>
-                  {isEnabled ? "System Online" : "Offline"}
+                <span
+                  className={isGuestOnline ? "text-emerald-400" : "text-red-400"}
+                >
+                  {loading
+                    ? "Connecting..."
+                    : isGuestOnline
+                    ? "System Online"
+                    : "Offline"}
                 </span>
               </p>
             </div>
@@ -279,18 +433,22 @@ export default function App() {
   // ── 3. ADMIN MONITOR VIEW ─────────────────────────────────────────────────
   const categories = [
     "all",
-    ...new Set(
-      items
-        .map((i) => i.tags?.find((t) => t.tag === "component")?.value)
-        .filter(Boolean)
-    ),
-  ].sort();
+    ...[
+      ...new Set(
+        items
+          .map((i) => i.tags?.find((t) => t.tag === "component")?.value?.trim())
+          .filter(Boolean)
+      ),
+    ].sort(),
+  ];
 
   const filteredItems = items.filter((item) => {
     const matchesSearch = item.name
       .toLowerCase()
       .includes(search.toLowerCase());
-    const componentTag = item.tags?.find((t) => t.tag === "component")?.value;
+    const componentTag = item.tags
+      ?.find((t) => t.tag === "component")
+      ?.value?.trim();
     const matchesCategory =
       activeCategory === "all" || componentTag === activeCategory;
     return matchesSearch && matchesCategory;
@@ -302,7 +460,7 @@ export default function App() {
         <header className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <button
-              onClick={() => setView("home")}
+              onClick={() => switchView("home")}
               className="text-xs font-medium text-slate-400 hover:text-white mb-2 cursor-pointer"
             >
               ← Back to Main Page
@@ -342,6 +500,9 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        <ProblemsBanner hostid="10084" token={ADMIN_TOKEN} />
+        <HostTemplates hostid="10084" token={ADMIN_TOKEN} />
 
         {/* Category Filter Tabs */}
         <div className="mb-6 flex flex-wrap gap-2">
@@ -389,12 +550,13 @@ export default function App() {
                   <div className="text-xs font-medium text-slate-400 line-clamp-2">
                     {item.name}
                   </div>
-                  <div className="text-xs font-medium text-slate-50 line-clamp-2">
-                    {item.tags?.map((t) => (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {item.tags?.map((t, idx) => (
                       <span
-                        key={t.tag}
-                        className="inline-block mr-1 mb-1 rounded-2xl px-2 py-0.5 text-sm font-black text=amber-400">
-                        [{t.tag}:{t.value}]
+                        key={`${t.tag}-${t.value}-${idx}`}
+                        className="inline-block rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-amber-400"
+                      >
+                        {t.tag}: {t.value}
                       </span>
                     ))}
                   </div>
