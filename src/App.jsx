@@ -54,12 +54,30 @@ function formatValue(value, units) {
 }
 
 const SEVERITY_MAP = {
-  0: { label: "Not classified", className: "bg-slate-800 text-slate-300 border-slate-700" },
-  1: { label: "Information", className: "bg-sky-500/15 text-sky-300 border-sky-500/30" },
-  2: { label: "Warning", className: "bg-amber-500/15 text-amber-300 border-amber-500/30" },
-  3: { label: "Average", className: "bg-orange-500/15 text-orange-300 border-orange-500/30" },
-  4: { label: "High", className: "bg-red-500/15 text-red-300 border-red-500/30" },
-  5: { label: "Disaster", className: "bg-rose-500/20 text-rose-200 border-rose-500/40" },
+  0: {
+    label: "Not classified",
+    className: "bg-slate-800 text-slate-300 border-slate-700",
+  },
+  1: {
+    label: "Information",
+    className: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+  },
+  2: {
+    label: "Warning",
+    className: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+  },
+  3: {
+    label: "Average",
+    className: "bg-orange-500/15 text-orange-300 border-orange-500/30",
+  },
+  4: {
+    label: "High",
+    className: "bg-red-500/15 text-red-300 border-red-500/30",
+  },
+  5: {
+    label: "Disaster",
+    className: "bg-rose-500/20 text-rose-200 border-rose-500/40",
+  },
 };
 
 function ProblemsBanner({ hostid = "10084", token }) {
@@ -80,7 +98,7 @@ function ProblemsBanner({ hostid = "10084", token }) {
             sortfield: ["eventid"],
             sortorder: "DESC",
           },
-          token
+          token,
         );
         if (active) {
           setProblems(res || []);
@@ -111,7 +129,8 @@ function ProblemsBanner({ hostid = "10084", token }) {
     return (
       <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
         <span className="h-2 w-2 rounded-full bg-emerald-400" />
-        No active problems on host <span className="font-semibold">{hostid}</span>.
+        No active problems on host{" "}
+        <span className="font-semibold">{hostid}</span>.
       </div>
     );
   }
@@ -131,7 +150,9 @@ function ProblemsBanner({ hostid = "10084", token }) {
               className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm"
             >
               <div className="flex items-center gap-2.5">
-                <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${sev.className}`}>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${sev.className}`}
+                >
                   {sev.label}
                 </span>
                 <span className="font-medium text-slate-200">{p.name}</span>
@@ -157,7 +178,7 @@ function HostTemplates({ hostid = "10084", token }) {
         output: ["hostid", "name"],
         selectParentTemplates: ["templateid", "name"],
       },
-      token
+      token,
     )
       .then((res) => {
         setTemplates(res?.[0]?.parentTemplates || []);
@@ -174,7 +195,9 @@ function HostTemplates({ hostid = "10084", token }) {
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
           Linked Templates on Host {hostid}
         </h2>
-        <span className="text-xs text-slate-500">{templates.length} active</span>
+        <span className="text-xs text-slate-500">
+          {templates.length} active
+        </span>
       </div>
       <div className="flex flex-wrap gap-2">
         {templates.length === 0 ? (
@@ -220,7 +243,7 @@ export default function App() {
           mode === "guest"
             ? "VITE_ZABBIX_GUEST_TOKEN"
             : "VITE_ZABBIX_ADMIN_TOKEN"
-        } in .env`
+        } in .env`,
       );
       setLoading(false);
       return;
@@ -233,11 +256,18 @@ export default function App() {
         {
           hostids: ["10084"],
           monitored: true,
-          output: ["itemid", "name", "lastvalue", "units", "lastclock", "state"],
+          output: [
+            "itemid",
+            "name",
+            "lastvalue",
+            "units",
+            "lastclock",
+            "state",
+          ],
           selectTags: "extend",
           sortfield: "name",
         },
-        token
+        token,
       );
       setItems(itemList || []);
 
@@ -250,7 +280,7 @@ export default function App() {
             output: ["hostid", "host", "name", "status"],
             selectInterfaces: ["ip", "port"],
           },
-          token
+          token,
         );
         setHost(hosts[0] || null);
       }
@@ -351,8 +381,8 @@ export default function App() {
       (item) =>
         item.state === "0" &&
         guestKeywords.some((kw) =>
-          item.name.toLowerCase().includes(kw.toLowerCase())
-        )
+          item.name.toLowerCase().includes(kw.toLowerCase()),
+        ),
     );
 
     return (
@@ -372,13 +402,15 @@ export default function App() {
               <p className="text-sm text-slate-400 mt-1">
                 Public system health summary •{" "}
                 <span
-                  className={isGuestOnline ? "text-emerald-400" : "text-red-400"}
+                  className={
+                    isGuestOnline ? "text-emerald-400" : "text-red-400"
+                  }
                 >
                   {loading
                     ? "Connecting..."
                     : isGuestOnline
-                    ? "System Online"
-                    : "Offline"}
+                      ? "System Online"
+                      : "Offline"}
                 </span>
               </p>
             </div>
@@ -403,7 +435,9 @@ export default function App() {
               {guestItems.map((item) => {
                 const updatedAt =
                   item.lastclock && item.lastclock !== "0"
-                    ? new Date(Number(item.lastclock) * 1000).toLocaleTimeString()
+                    ? new Date(
+                        Number(item.lastclock) * 1000,
+                      ).toLocaleTimeString()
                     : "--";
 
                 return (
@@ -437,7 +471,7 @@ export default function App() {
       ...new Set(
         items
           .map((i) => i.tags?.find((t) => t.tag === "component")?.value?.trim())
-          .filter(Boolean)
+          .filter(Boolean),
       ),
     ].sort(),
   ];
